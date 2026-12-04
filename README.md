@@ -8,9 +8,8 @@ curl -fsSL https://borris84.github.io/ampersand/install.sh | sudo bash
 ```
 
 It says which Linux and architecture it found and which programs can go on it, asks
-which ones you want and the few settings they need, and installs them as services. Run
-it again to upgrade: the settings are kept. The web page:
-<https://borris84.github.io/ampersand/>.
+which ones you want and the few settings they need, and installs them as services. The
+web page: <https://borris84.github.io/ampersand/>.
 
 | Program | What it is | Runs on |
 |---|---|---|
@@ -18,6 +17,31 @@ it again to upgrade: the settings are kept. The web page:
 | [asl-parrot](https://github.com/borris84/asl-parrot) | An echo test node, with a report on the caller's audio | Debian 13, amd64 or arm64 |
 | [amp-server](https://github.com/borris84/amp-server) | A node with a radio (USB radio interface), set up from its web page | Debian 13, amd64 or arm64 |
 | [amp-central](https://github.com/borris84/amp-central) | A web page for all of your hubs | Debian 12/13, Ubuntu 22.04+, any architecture |
+
+## Upgrading
+
+```sh
+curl -fsSL https://borris84.github.io/ampersand/install.sh | bash -s -- --check
+curl -fsSL https://borris84.github.io/ampersand/install.sh | sudo bash -s -- --upgrade
+```
+
+`--check` says, for each program installed, its version and whether a newer release is
+out. It changes nothing and doesn't need sudo. Its exit status is 0 when everything is
+up to date, 10 when there are upgrades, and 1 when it couldn't tell.
+
+`--upgrade` installs the newer releases and restarts those programs, which drops their
+calls for a moment. Programs that are up to date are left alone, so it is safe to run
+it from cron, ex: every night at 4:00 (`/etc/cron.d/ampersand-upgrade`):
+
+```
+0 4 * * * root curl -fsSL https://borris84.github.io/ampersand/install.sh | bash -s -- --upgrade > /var/log/ampersand-upgrade.log 2>&1
+```
+
+An upgrade keeps the settings (`/etc/<name>.env` and the others) and the data in
+`/var/lib/<name>`. A new release's new settings have defaults, so the old settings file
+keeps working; the release's example is in `/usr/share/ampersand/<name>/`. `--force`
+reinstalls even what is up to date. Running the installer without options also shows,
+for each program, whether a newer release is out.
 
 ## Without questions
 

@@ -60,7 +60,17 @@
   <p id="copied" role="status" aria-live="polite"></p>
   <p>The installer says which Linux and architecture it found and which programs can go on
   it, then asks which ones you want and the few settings they need (a node number, a
-  password, a port). Run it again later to upgrade: the settings are kept.</p>
+  password, a port).</p>
+
+  <h2 id="upgrade">Upgrade</h2>
+  <p>To see whether newer releases are out (this changes nothing, and doesn't need sudo):</p>
+  <pre><code>curl -fsSL https://borris84.github.io/ampersand/install.sh | bash -s -- --check</code></pre>
+  <p>To upgrade what is installed:</p>
+  <pre><code>curl -fsSL https://borris84.github.io/ampersand/install.sh | sudo bash -s -- --upgrade</code></pre>
+  <p>Only the programs with a newer release are upgraded and restarted (their calls drop
+  for a moment), so it can run every night from cron. The settings and data are kept.
+  <code>--check</code> exits with 0 when everything is up to date and 10 when there are
+  upgrades, for scripts.</p>
 
   <h2 id="programs">The programs</h2>
 
@@ -109,7 +119,7 @@
   <h2 id="more">More</h2>
   <ul>
     <li>Without questions (from a script): <code>curl -fsSL https://borris84.github.io/ampersand/install.sh | sudo bash -s -- --install amp-hub --node 506310 --password secret</code>. All the options: <code>--help</code>.</li>
-    <li>Upgrade everything that is installed: <code>... | sudo bash -s -- --upgrade</code>.</li>
+    <li>Reinstall everything, even what is up to date: <code>... | sudo bash -s -- --upgrade --force</code>.</li>
     <li>Remove a program (its settings stay unless you add <code>--purge</code>): <code>... | sudo bash -s -- --uninstall amp-hub</code>.</li>
     <li><a href="https://github.com/borris84/ampersand">The installer's source</a>.</li>
   </ul>

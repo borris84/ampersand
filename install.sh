@@ -32,6 +32,8 @@ PROGRAMS=(amp-hub asl-parrot amp-server amp-central)
 UNATTENDED=0
 WANT=()
 UPGRADE_ONLY=0
+CHECK_ONLY=0
+FORCE=0
 UNINSTALL=""
 PURGE=0
 PIN_VERSION=""
@@ -51,7 +53,11 @@ usage() {
 Ampersand installer
 
   install.sh                      Asks what to install (or upgrade)
-  install.sh --upgrade            Upgrades everything that is installed, keeping the settings
+  install.sh --check              Says which installed programs have a newer release
+                                  (changes nothing; exit status 0: all up to date,
+                                  10: upgrades are out, 1: couldn't tell)
+  install.sh --upgrade            Upgrades what is installed and has a newer release,
+                                  keeping the settings (--force: reinstall them all)
   install.sh --install NAMES      Installs these without asking (comma separated):
                                   amp-hub, asl-parrot, amp-server, amp-central
   install.sh --uninstall NAME     Removes a program (its settings stay, unless --purge)
@@ -234,6 +240,50 @@ installed_version() {
     [[ -f $VERSIONS_DIR/$1 ]] && cat "$VERSIONS_DIR/$1"
 }
 
+# needs_upgrade INSTALLED TAG: 0 when TAG should replace INSTALLED (newer; with
+# --version, any other one)
+needs_upgrade() {
+    local have=$1 tag=$2
+    [[ -n $tag && $tag != "$have" ]] || return 1
+    [[ -n $PIN_VERSION ]] && return 0
+    [[ $(printf '%s\n%s\n' "$have" "$tag" | sort -V | tail -1) == "$tag" ]]
+}
+
+# --check: each installed program, its release and the latest one
+check_upgrades() {
+    local n have tag any=0 out=0 unknown=0
+    for n in "${PROGRAMS[@]}"; do
+        have=$(installed_version "$n")
+        [[ -n $have ]] || continue
+        any=1
+        remember_tags "$n"
+        tag=${TAG_CACHE[$n]}
+        if [[ -z $tag ]]; then
+            say "$n $have: couldn't find its latest release (https://github.com/$OWNER/$n/releases)."
+            unknown=1
+        elif needs_upgrade "$have" "$tag"; then
+            if [[ -n $PIN_VERSION ]]; then
+                say "$n $have: --version would change it to $tag."
+            else
+                say "$n $have: $tag is out."
+            fi
+            out=1
+        else
+            say "$n $have: up to date."
+        fi
+    done
+    if (( ! any )); then
+        say "Nothing is installed."
+        return 0
+    fi
+    if (( out )); then
+        say "To upgrade: curl -fsSL $INSTALLER_URL | sudo bash -s -- --upgrade${PIN_VERSION:+ --version $PIN_VERSION}"
+        return 10
+    fi
+    (( unknown )) && return 1
+    return 0
+}
+
 # ----- Releases ---------------------------------------------------------------------
 
 APT_UPDATED=0
@@ -253,9 +303,23 @@ apt_install() {
         || die "Couldn't install ${missing[*]}."
 }
 
+# The latest tags, looked up once (remember_tags) so that release_tag, which runs in
+# a subshell, doesn't ask GitHub again
+declare -A TAG_CACHE=()
+remember_tags() {
+    local n
+    for n in "$@"; do
+        [[ -n ${TAG_CACHE[$n]+x} ]] || TAG_CACHE[$n]=$(release_tag "$n")
+    done
+}
+
 # The tag of the release to install: --version, or the latest
 release_tag() {
     local repo=$1 tag
+    if [[ -n ${TAG_CACHE[$repo]+x} ]]; then
+        echo "${TAG_CACHE[$repo]}"
+        return
+    fi
     if [[ -n $PIN_VERSION ]]; then
         echo "$PIN_VERSION"
         return
@@ -681,6 +745,8 @@ parse_args() {
         case $1 in
             --install) IFS=',' read -r -a WANT <<< "${2:-}"; UNATTENDED=1; shift ;;
             --upgrade) UPGRADE_ONLY=1; UNATTENDED=1 ;;
+            --check) CHECK_ONLY=1; UNATTENDED=1 ;;
+            --force) FORCE=1 ;;
             --uninstall) UNINSTALL=${2:-}; shift ;;
             --purge) PURGE=1 ;;
             --version) PIN_VERSION=${2:-}; shift ;;
@@ -712,7 +778,12 @@ choose() {
         local v
         v=$(installed_version "$n")
         if [[ -n $v ]]; then
-            status=" (installed, $v: choose it to upgrade it, keeping its settings)"
+            remember_tags "$n"
+            if needs_upgrade "$v" "${TAG_CACHE[$n]}"; then
+                status=" (installed, $v; ${TAG_CACHE[$n]} is out: choose it to upgrade it, keeping its settings)"
+            else
+                status=" (installed, $v, up to date: choose it to reinstall it, keeping its settings)"
+            fi
         elif ! compatible "$n"; then
             status=" (not for this system: it needs $(needs "$n"))"
         fi
@@ -747,6 +818,11 @@ choose() {
 
 main() {
     parse_args "$@"
+    if (( CHECK_ONLY )); then
+        # (reads only: no root needed)
+        check_upgrades
+        exit $?
+    fi
     [[ $EUID -eq 0 ]] || die "Run it as root (ex: curl -fsSL $INSTALLER_URL | sudo bash)."
     detect_system
     command -v apt-get > /dev/null || die "This installer needs apt (Debian or Ubuntu)."
@@ -760,10 +836,25 @@ main() {
         exit 0
     fi
     if (( UPGRADE_ONLY )); then
+        local have tag installed=0
         for n in "${PROGRAMS[@]}"; do
-            [[ -n $(installed_version "$n") ]] && WANT+=("$n")
+            have=$(installed_version "$n")
+            [[ -n $have ]] || continue
+            installed=1
+            remember_tags "$n"
+            tag=${TAG_CACHE[$n]}
+            [[ -n $tag ]] || die "Couldn't find the latest release of $n (https://github.com/$OWNER/$n/releases)."
+            if (( FORCE )) || needs_upgrade "$have" "$tag"; then
+                WANT+=("$n")
+            else
+                say "$n $have: up to date."
+            fi
         done
-        (( ${#WANT[@]} )) || die "Nothing is installed to upgrade."
+        if (( ! ${#WANT[@]} )); then
+            (( installed )) || die "Nothing is installed to upgrade."
+            say "Nothing to upgrade (--force reinstalls them anyway)."
+            exit 0
+        fi
     elif (( ! UNATTENDED )); then
         [[ -t 0 ]] || die "No terminal to ask questions on: use --install (see --help)."
         local any=0 n
@@ -809,7 +900,7 @@ main() {
 if [[ ! -f ${BASH_SOURCE[0]:-} ]]; then
     tmp=$(mktemp /tmp/ampersand-install.XXXXXX.sh)
     curl -fsSL "$INSTALLER_URL" -o "$tmp" || { echo "Couldn't download $INSTALLER_URL" >&2; exit 1; }
-    if [[ " $* " == *" --install "* || " $* " == *" --upgrade "* || " $* " == *" --uninstall "* || ! -r /dev/tty ]]; then
+    if [[ " $* " == *" --install "* || " $* " == *" --upgrade "* || " $* " == *" --check "* || " $* " == *" --uninstall "* || ! -r /dev/tty ]]; then
         exec bash "$tmp" "$@"
     fi
     exec bash "$tmp" "$@" < /dev/tty
