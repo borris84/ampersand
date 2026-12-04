@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ampersand: AllStarLink hubs, nodes and tools</title>
+<meta name="description" content="Install Ampersand's AllStarLink programs: amp-hub, asl-parrot, amp-server and amp-central, with one command.">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --fg: #1a1a1a; --muted: #4a4a4a; --line: #c8c8c8;
+    --code-bg: #f2f2f2; --link: #0645ad; --focus: #b35c00; --button: #0b5394; --button-fg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121212; --fg: #ececec; --muted: #bdbdbd; --line: #444;
+      --code-bg: #1e1e1e; --link: #8ab4f8; --focus: #ffb454; --button: #8ab4f8; --button-fg: #101010;
+    }
+  }
+  body { background: var(--bg); color: var(--fg); font: 1.0625rem/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+         margin: 0; }
+  .skip { position: absolute; left: -999px; }
+  .skip:focus { left: 1rem; top: 1rem; background: var(--bg); padding: .5rem; z-index: 1; }
+  header, main, footer { max-width: 46rem; margin: 0 auto; padding: 0 1.25rem; }
+  header { padding-top: 2rem; }
+  h1 { font-size: 2rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.4rem; margin-top: 2.25rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
+  h3 { font-size: 1.15rem; margin: 1.5rem 0 .25rem; }
+  p, li { max-width: 42rem; }
+  .lead { color: var(--muted); margin-top: 0; }
+  a { color: var(--link); }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .command { display: flex; gap: .5rem; align-items: stretch; flex-wrap: wrap; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: .75rem 1rem;
+        overflow-x: auto; margin: 0; flex: 1 1 24rem; }
+  code { font: .95rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  button { font: inherit; background: var(--button); color: var(--button-fg); border: 0; border-radius: 6px;
+           padding: .5rem 1rem; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; margin: .75rem 0; }
+  caption { text-align: left; font-weight: 600; padding-bottom: .4rem; }
+  th, td { border: 1px solid var(--line); padding: .45rem .6rem; text-align: left; vertical-align: top; }
+  footer { color: var(--muted); padding-top: 1rem; padding-bottom: 3rem; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header>
+  <h1>Ampersand</h1>
+  <p class="lead">AllStarLink conference hubs, nodes and tools, from N2DYI's builds of the
+  <a href="https://github.com/Ampersand-ASL">Ampersand project</a>.</p>
+</header>
+
+<main id="main">
+  <h2 id="install">Install</h2>
+  <p>On the machine, as a user who can use sudo, run:</p>
+  <div class="command">
+    <pre><code id="oneliner">curl -fsSL https://borris84.github.io/ampersand/install.sh | sudo bash</code></pre>
+    <button type="button" id="copy" aria-describedby="oneliner">Copy the command</button>
+  </div>
+  <p id="copied" role="status" aria-live="polite"></p>
+  <p>The installer says which Linux and architecture it found and which programs can go on
+  it, then asks which ones you want and the few settings they need (a node number, a
+  password, a port). Run it again later to upgrade: the settings are kept.</p>
+
+  <h2 id="programs">The programs</h2>
+
+  <h3 id="amp-hub">amp-hub</h3>
+  <p>A conference hub: AllStarLink nodes, apps (RepeaterPhone, DVSwitch Mobile) and
+  EchoLink stations talking together, with no radio. Several nodes on one port,
+  channels, links and private nodes, allmon3 (AMI), Icecast streaming, allow and deny
+  lists, ElevenLabs or Piper speech.
+  <a href="https://github.com/borris84/amp-hub/blob/codec-48k/docs/user.md">The hub's guide</a>,
+  <a href="https://github.com/borris84/amp-hub/releases">releases</a>.</p>
+
+  <h3 id="asl-parrot">asl-parrot</h3>
+  <p>An echo test node: callers talk, hear themselves played back, and get a report on
+  their audio (levels, noise, the CODEC), to check a node's audio.
+  <a href="https://github.com/borris84/asl-parrot">The parrot</a>,
+  <a href="https://github.com/borris84/asl-parrot/releases">releases</a>.</p>
+
+  <h3 id="amp-server">amp-server</h3>
+  <p>An AllStarLink node with a radio, on a computer with a USB radio interface (CM108,
+  SHARI, SA818), with EchoLink. It is set up from its own web page.
+  <a href="https://github.com/borris84/amp-server/blob/codec-48k/docs/user.md">The server's guide</a>,
+  <a href="https://github.com/borris84/amp-server/releases">releases</a>.</p>
+
+  <h3 id="amp-central">amp-central</h3>
+  <p>A web page to watch and run all of your hubs from one place: who is connected and
+  talking, links, channels, lists, the log. It works well with screen readers.
+  <a href="https://github.com/borris84/amp-central">amp-central</a>,
+  <a href="https://github.com/borris84/amp-central/releases">releases</a>.</p>
+
+  <h2 id="systems">What they run on</h2>
+  <table>
+    <caption>The systems each program can be installed on</caption>
+    <thead>
+      <tr><th scope="col">Program</th><th scope="col">Linux</th><th scope="col">Architecture</th></tr>
+    </thead>
+    <tbody>
+      <tr><th scope="row">amp-hub</th><td>Debian 13</td><td>amd64 or arm64</td></tr>
+      <tr><th scope="row">asl-parrot</th><td>Debian 13</td><td>amd64 or arm64</td></tr>
+      <tr><th scope="row">amp-server</th><td>Debian 13</td><td>amd64 or arm64</td></tr>
+      <tr><th scope="row">amp-central</th><td>Debian 12 or 13, Ubuntu 22.04 or later</td><td>any</td></tr>
+    </tbody>
+  </table>
+  <p>Raspberry Pi OS (64-bit) based on Debian 13 counts as Debian 13 on arm64. The 32-bit
+  Raspberry Pi OS isn't supported.</p>
+
+  <h2 id="more">More</h2>
+  <ul>
+    <li>Without questions (from a script): <code>curl -fsSL https://borris84.github.io/ampersand/install.sh | sudo bash -s -- --install amp-hub --node 506310 --password secret</code>. All the options: <code>--help</code>.</li>
+    <li>Upgrade everything that is installed: <code>... | sudo bash -s -- --upgrade</code>.</li>
+    <li>Remove a program (its settings stay unless you add <code>--purge</code>): <code>... | sudo bash -s -- --uninstall amp-hub</code>.</li>
+    <li><a href="https://github.com/borris84/ampersand">The installer's source</a>.</li>
+  </ul>
+</main>
+
+<footer>
+  <p>Ampersand is free software (GNU GPL). Original work by Bruce MacKinnon, KC1FSZ, and
+  the Ampersand contributors.</p>
+</footer>
+
+<script>
+  document.getElementById("copy").addEventListener("click", async () => {
+    const text = document.getElementById("oneliner").textContent;
+    const status = document.getElementById("copied");
+    try {
+      await navigator.clipboard.writeText(text);
+      status.textContent = "Copied the command.";
+    } catch (e) {
+      status.textContent = "Couldn't copy: select the command and copy it.";
+    }
+  });
+</script>
+</body>
+</html>
