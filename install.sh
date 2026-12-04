@@ -524,7 +524,7 @@ install_amp_server() {
     ip=$(hostname -I 2> /dev/null | awk '{print $1}')
     SUMMARY+=("amp-server $INSTALLED_TAG: set the node up at http://${ip:-this-machine}:${port:-8080}/ (node number, password, the radio interface). Open its UDP port (4569 unless you change it) to the internet.")
     [[ -f $VERSIONS_DIR/amp-hub || -f $VERSIONS_DIR/asl-parrot ]] &&
-        SUMMARY+=("amp-server: amp-hub or asl-parrot is here too: give amp-server another IAX port on its web page (theirs: $(get_env /etc/amp-hub.env AMP_IAX_PORT) $(get_env /etc/asl-parrot.env AMP_IAX_PORT)).")
+        SUMMARY+=("amp-server: amp-hub or asl-parrot is here too: give amp-server another IAX port on its web page (theirs: $(echo $(get_env /etc/amp-hub.env AMP_IAX_PORT) $(get_env /etc/asl-parrot.env AMP_IAX_PORT))).")
     (( fresh )) && [[ -z $(get_env "$env" AMP_SERVER_HTTP_PASSWORD) ]] &&
         SUMMARY+=("amp-server: its web page has no password: anyone who can reach port ${port:-8080} can change the node. Set AMP_SERVER_HTTP_PASSWORD in $env.")
 }
