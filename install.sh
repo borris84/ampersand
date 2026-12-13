@@ -521,7 +521,15 @@ install_node_program() {
         set_env "$env" AMP_NODE0_NUMBER "${node:-999999}"
         [[ -n $password ]] && set_env "$env" AMP_NODE0_PASSWORD "$password"
         set_env "$env" AMP_IAX_PORT "$port"
-        [[ $name == amp-hub ]] && set_env "$env" AMP_NODE0_GREETING "Welcome to node $(spaced "${node:-999999}")."
+        # A hub greets app callers only (nodes that link in would transmit it)
+        if [[ $name == amp-hub ]]; then
+            local welcome
+            welcome="Welcome to node $(spaced "${node:-999999}")."
+            set_env "$env" AMP_APP_GREETING_TEXT "$welcome There are \$links stations connected."
+            set_env "$env" AMP_APP_GREETING_TEXT_ALONE "$welcome You are the only one connected."
+            # (an older release's template says it to every caller: off)
+            sed -i 's/^AMP_NODE0_GREETING=/#AMP_NODE0_GREETING=/' "$env"
+        fi
         say "Saved. Everything else is in $env (see its comments)."
     else
         say "Kept as it is."
