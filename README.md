@@ -54,6 +54,24 @@ curl -fsSL https://borris84.github.io/ampersand/install.sh | sudo bash -s -- --u
 `--help` lists every option (`--version`, `--from` for release files you have already,
 `--no-start`, `--purge`, and the settings for each program).
 
+## Switching from AllStarLink (Asterisk) to amp-server
+
+When amp-server is installed on a computer that runs AllStarLink (Asterisk with app_rpt,
+ASL3, ASL2 or HamVoIP), the installer offers to take its settings: the node number and
+its password, the IAX port, and the AMI users, so that allmon3, Supermon or AllScan keep
+working as they are. Then, separately, it asks before it stops Asterisk (and keeps it
+from starting at boot) and starts amp-server in its place. Nothing in `/etc/asterisk` is
+changed, and the way back is in `/etc/amp-server/back-to-allstarlink.txt`:
+
+```sh
+sudo systemctl disable --now amp-server
+sudo systemctl enable --now asterisk
+```
+
+amp-server runs one node: when rpt.conf has several, it asks which. The radio interface
+is set up on amp-server's web page afterwards. Without questions, `--import-asl` does
+both steps (the first node with a password, or `--node`).
+
 ## Where things go
 
 | What | Where |

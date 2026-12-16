@@ -47,6 +47,9 @@ OPT_HTTP_PASSWORD=""
 OPT_DOMAIN=""
 OPT_ADMIN=""
 OPT_ADMIN_PASSWORD=""
+OPT_IMPORT_ASL=0
+# (for tests: where AllStarLink's settings are)
+ASL_DIR=${AMP_ASL_DIR:-/etc/asterisk}
 
 usage() {
     cat <<'EOF'
@@ -68,6 +71,9 @@ Settings for --install (otherwise the defaults are used):
   --iax-port N                    amp-hub, asl-parrot: the UDP port (default 4569)
   --http-port N                   amp-server: the web page's port (default 8080)
   --http-password P               amp-server: a password for the web page
+  --import-asl                    amp-server: if AllStarLink (Asterisk) is on this
+                                  computer, take its node and AMI users and switch
+                                  to amp-server (asked about when not unattended)
   --domain NAME                   amp-central: a name for HTTPS with Caddy
   --admin NAME                    amp-central: the first user (an admin)
   --admin-password P              ... and its password
@@ -588,17 +594,260 @@ install_amp_server() {
     chown root:amp-server "$env"
     chmod 640 "$env"
 
-    step "amp-server: starting it"
-    start_service amp-server
+    asl_import "$env"
+
+    if [[ $ASL_SWITCH == 0 ]]; then
+        step "amp-server: not started (AllStarLink keeps running)"
+        (( HAVE_SYSTEMD )) && systemctl daemon-reload
+    else
+        step "amp-server: starting it"
+        start_service amp-server
+    fi
     record_version amp-server "$INSTALLED_TAG"
     local port ip
     port=$(get_env "$env" AMP_SERVER_HTTP_PORT)
     ip=$(hostname -I 2> /dev/null | awk '{print $1}')
-    SUMMARY+=("amp-server $INSTALLED_TAG: set the node up at http://${ip:-this-machine}:${port:-8080}/ (node number, password, the radio interface). Open its UDP port (4569 unless you change it) to the internet.")
+    if [[ -n $ASL_NODE ]]; then
+        SUMMARY+=("amp-server $INSTALLED_TAG: node $ASL_NODE, from AllStarLink. Set up the radio interface at http://${ip:-this-machine}:${port:-8080}/. Its UDP port is $ASL_PORT, as before (already open to the internet if AllStarLink's was).")
+    else
+        SUMMARY+=("amp-server $INSTALLED_TAG: set the node up at http://${ip:-this-machine}:${port:-8080}/ (node number, password, the radio interface). Open its UDP port (4569 unless you change it) to the internet.")
+    fi
     [[ -f $VERSIONS_DIR/amp-hub || -f $VERSIONS_DIR/asl-parrot ]] &&
         SUMMARY+=("amp-server: amp-hub or asl-parrot is here too: give amp-server another IAX port on its web page (theirs: $(echo $(get_env /etc/amp-hub.env AMP_IAX_PORT) $(get_env /etc/asl-parrot.env AMP_IAX_PORT))).")
     (( fresh )) && [[ -z $(get_env "$env" AMP_SERVER_HTTP_PASSWORD) ]] &&
         SUMMARY+=("amp-server: its web page has no password: anyone who can reach port ${port:-8080} can change the node. Set AMP_SERVER_HTTP_PASSWORD in $env.")
+}
+
+# ----- AllStarLink (Asterisk with app_rpt) already here --------------------------------
+# Only read: nothing in its settings is changed. Nothing about it is said unless it is
+# here.
+
+# asl_present: 0 if Asterisk is installed and rpt.conf has a node
+asl_present() {
+    { command -v asterisk > /dev/null || [[ -x /usr/sbin/asterisk ]] || [[ -n ${AMP_ASL_DIR:-} ]]; } &&
+        [[ -f $ASL_DIR/rpt.conf ]] && [[ -n $(asl_nodes) ]]
+}
+
+# asl_conf FILE: "section<TAB>key<TAB>value" for each setting (comments gone, "=>" too)
+asl_conf() {
+    [[ -f $1 ]] || return
+    awk '
+        { sub(/\r$/, ""); line = $0; sub(/;.*/, "", line) }
+        match(line, /^[ \t]*\[[^]]+\]/) {
+            rest = substr(line, RSTART + RLENGTH)
+            sec = substr(line, RSTART, RLENGTH); gsub(/^[ \t]*\[|\]$/, "", sec)
+            # (a template, ex: [name](!), is not a real section)
+            if (rest ~ /^\(!/) sec = sec "(!)"
+            next
+        }
+        {
+            i = index(line, "="); if (i == 0) next
+            k = substr(line, 1, i - 1); v = substr(line, i + 1)
+            sub(/^>/, "", v)
+            gsub(/^[ \t]+|[ \t]+$/, "", k); gsub(/^[ \t]+|[ \t]+$/, "", v)
+            if (k != "") printf "%s\t%s\t%s\n", sec, k, v
+        }' "$1"
+}
+
+# The node numbers (rpt.conf's numbered sections, ex: [506311](node-main))
+asl_nodes() {
+    sed -n 's/^[[:space:]]*\[\([0-9]\{4,7\}\)\].*/\1/p' "$ASL_DIR/rpt.conf" 2> /dev/null | awk '!seen[$0]++'
+}
+
+# asl_password NODE: from its "register => NODE:password@host" line (ASL3 keeps them in
+# rpt_http_registrations.conf, ASL2 and HamVoIP in iax.conf)
+asl_password() {
+    local f
+    for f in "$ASL_DIR/rpt_http_registrations.conf" "$ASL_DIR/iax.conf"; do
+        asl_conf "$f" | awk -F'\t' -v n="$1" '$2 == "register" && index($3, n ":") == 1 {
+            v = substr($3, length(n) + 2); sub(/@[^@]*$/, "", v); print v; exit }'
+    done | head -1
+}
+
+# The IAX port (iax.conf's bindport, 4569 if it doesn't say)
+asl_iax_port() {
+    local p
+    p=$(asl_conf "$ASL_DIR/iax.conf" | awk -F'\t' '$1 == "general" && $2 == "bindport" { print $3; exit }')
+    [[ $p =~ ^[0-9]+$ ]] && echo "$p" || echo 4569
+}
+
+# Where the manager (AMI) listens: "address:port" (manager.conf's [general])
+asl_ami_bind() {
+    local a p
+    a=$(asl_conf "$ASL_DIR/manager.conf" | awk -F'\t' '$1 == "general" && $2 == "bindaddr" { print $3; exit }')
+    p=$(asl_conf "$ASL_DIR/manager.conf" | awk -F'\t' '$1 == "general" && $2 == "port" { print $3; exit }')
+    [[ $p =~ ^[0-9]+$ ]] || p=5038
+    echo "${a:-0.0.0.0}:$p"
+}
+
+# Whether the manager is turned on (manager.conf [general] enabled = yes)
+asl_ami_enabled() {
+    asl_conf "$ASL_DIR/manager.conf" | awk -F'\t' '$1 == "general" && $2 == "enabled" {
+        v = tolower($3); found = (v == "yes" || v == "true" || v == "1" || v == "on") } END { exit !found }'
+}
+
+# The manager's users: "name<TAB>secret<TAB>write(0/1)<TAB>permit,permit..." (permits as
+# address/bits: Asterisk writes 192.168.1.0/255.255.255.0)
+asl_ami_users() {
+    asl_conf "$ASL_DIR/manager.conf" | awk -F'\t' '
+        function bits(m,   a, n, i, b, x) {
+            if (m ~ /^[0-9]+$/) return m
+            n = split(m, a, "."); if (n != 4) return 32
+            b = 0
+            for (i = 1; i <= 4; i++) { x = a[i] + 0; while (x > 0) { b += x % 2; x = int(x / 2) } }
+            return b
+        }
+        $1 != "general" && $1 !~ /[()]/ && $1 ~ /^[A-Za-z0-9._-]+$/ {
+            if (!($1 in seen)) { seen[$1] = 1; order[++n] = $1 }
+            if ($2 == "secret") secret[$1] = $3
+            if ($2 == "write") write[$1] = (tolower($3) ~ /(all|command|system|call)/) ? 1 : 0
+            if ($2 == "permit") {
+                p = $3; m = 32
+                if (index(p, "/")) { m = bits(substr(p, index(p, "/") + 1)); p = substr(p, 1, index(p, "/") - 1) }
+                permit[$1] = permit[$1] (permit[$1] == "" ? "" : ",") p "/" m
+            }
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                u = order[i]
+                if (secret[u] == "") continue
+                printf "%s\t%s\t%d\t%s\n", u, secret[u], (u in write) ? write[u] : 0, permit[u]
+            }
+        }'
+}
+
+json_str() {
+    local s=$1
+    s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\t'/\\t}
+    printf '"%s"' "$s"
+}
+
+# asl_import: offers to take the node and the AMI users from AllStarLink, then to stop
+# Asterisk and start amp-server in its place. Sets ASL_SWITCH=1 when amp-server is to
+# start, 0 when it isn't (AllStarLink stays), "" when there was nothing to do.
+ASL_SWITCH=""
+ASL_NODE=""
+ASL_PORT=""
+asl_import() {
+    local cfg=/var/lib/amp-server/amp-server.json env=$1
+    asl_present || return 0
+    # (only for a node that isn't set up yet)
+    [[ -s $cfg && $(tr -d ' \n' < "$cfg") != "{}" ]] && return 0
+    (( UNATTENDED && ! OPT_IMPORT_ASL )) && {
+        SUMMARY+=("amp-server: AllStarLink (Asterisk) is on this computer too. To take its node and AMI users and switch to amp-server, run this again with --import-asl.")
+        return 0
+    }
+
+    step "amp-server: AllStarLink (Asterisk) is on this computer"
+    local nodes=() n pw
+    mapfile -t nodes < <(asl_nodes)
+    for n in "${nodes[@]}"; do
+        pw=$(asl_password "$n")
+        say "  Node $n$([[ -n $pw ]] && echo " (registered with AllStarLink)" || echo " (no password: a private node)")"
+    done
+    local port bind users=()
+    port=$(asl_iax_port)
+    bind=$(asl_ami_bind)
+    mapfile -t users < <(asl_ami_users)
+    say "  IAX port $port"
+    if asl_ami_enabled && (( ${#users[@]} )); then
+        say "  AMI (for allmon3 and the like) on $bind, users: $(for u in "${users[@]}"; do printf '%s ' "${u%%$'\t'*}"; done)"
+    fi
+    say "amp-server can take these over: the node number and its password, the IAX port, and"
+    say "the AMI users, so that allmon3 (or Supermon, AllScan) keeps working as it is. Nothing"
+    say "in /etc/asterisk is changed."
+    if (( ! OPT_IMPORT_ASL )) && ! ask_yn "Use AllStarLink's settings for amp-server?" n; then
+        say "Not imported: amp-server is set up as a new node."
+        SUMMARY+=("amp-server: AllStarLink (Asterisk) is still running on this computer. Both can't use the same IAX port or node number: give amp-server another port on its web page, or stop Asterisk (sudo systemctl disable --now asterisk).")
+        return 0
+    fi
+
+    # The node: the first one with a password (or --node), or the one chosen
+    local node="" first=""
+    for n in "${nodes[@]}"; do [[ -n $(asl_password "$n") ]] && { first=$n; break; }; done
+    [[ -z $first ]] && first=${nodes[0]}
+    if [[ -n $OPT_NODE ]]; then node=$OPT_NODE
+    elif (( ${#nodes[@]} > 1 && ! UNATTENDED )); then
+        say "amp-server runs one node (with its radio)."
+        while true; do
+            ask node "Which node should amp-server be" "$first" is_node_number
+            [[ " ${nodes[*]} " == *" $node "* ]] && break
+            say "That isn't one of the nodes above."
+        done
+    else node=$first; fi
+    pw=$(asl_password "$node")
+
+    mkdir -p /var/lib/amp-server
+    {
+        printf '{\n  "node": %s,\n  "password": %s,\n  "iaxPort": %s\n}\n' \
+            "$(json_str "$node")" "$(json_str "$pw")" "$(json_str "$port")"
+    } > "$cfg"
+    chown amp-server:amp-server /var/lib/amp-server "$cfg"
+    chmod 600 "$cfg"
+    say "Node $node$([[ -n $pw ]] && echo ", its password") and IAX port $port: in $cfg."
+    ASL_NODE=$node
+    ASL_PORT=$port
+    (( ${#nodes[@]} > 1 )) && say "(The other nodes in rpt.conf aren't taken: amp-server runs one.)"
+
+    if asl_ami_enabled && (( ${#users[@]} )); then
+        local f=/etc/amp-server/ami-users.json u name secret write permits i=0 p
+        mkdir -p /etc/amp-server
+        {
+            echo '{"users": ['
+            for u in "${users[@]}"; do
+                IFS=$'\t' read -r name secret write permits <<< "$u"
+                i=$((i + 1))
+                printf '  {"username": %s, "secret": %s, "write": %s' "$(json_str "$name")" "$(json_str "$secret")" \
+                    "$( (( write )) && echo true || echo false)"
+                if [[ -n $permits ]]; then
+                    printf ', "permit": ['
+                    local first_p=1
+                    IFS=',' read -r -a pl <<< "$permits"
+                    for p in "${pl[@]}"; do
+                        (( first_p )) || printf ', '
+                        first_p=0
+                        json_str "$p"
+                    done
+                    printf ']'
+                fi
+                printf '}%s\n' "$( (( i < ${#users[@]} )) && echo ,)"
+            done
+            echo ']}'
+        } > "$f"
+        chown root:amp-server "$f"
+        chmod 640 "$f"
+        set_env "$env" AMP_AMI_USERS_FILE "$f"
+        set_env "$env" AMP_AMI_BIND "$bind"
+        say "AMI users ($(for u in "${users[@]}"; do printf '%s ' "${u%%$'\t'*}"; done| sed 's/ $//')): in $f, on $bind as before."
+    fi
+
+    # Back to AllStarLink: written down whatever is chosen next
+    local back=/etc/amp-server/back-to-allstarlink.txt
+    mkdir -p /etc/amp-server
+    cat > "$back" <<EOF
+To go back to AllStarLink (Asterisk) from amp-server:
+
+    sudo systemctl disable --now amp-server
+    sudo systemctl enable --now asterisk
+
+Nothing in /etc/asterisk was changed: AllStarLink comes back as it was. To try
+amp-server again:
+
+    sudo systemctl disable --now asterisk
+    sudo systemctl enable --now amp-server
+EOF
+
+    if (( OPT_IMPORT_ASL )) || ask_yn "Stop Asterisk now, keep it from starting at boot, and start amp-server in its place?" n; then
+        if (( HAVE_SYSTEMD )); then
+            say "Stopping Asterisk and turning it off at boot..."
+            systemctl disable --now asterisk > /dev/null 2>&1
+        fi
+        ASL_SWITCH=1
+        SUMMARY+=("amp-server is node $node in place of AllStarLink (Asterisk is stopped and off at boot). To go back: sudo systemctl disable --now amp-server; sudo systemctl enable --now asterisk (also in $back).")
+    else
+        ASL_SWITCH=0
+        SUMMARY+=("amp-server is installed with AllStarLink's node $node, but not started: AllStarLink keeps running. To switch: sudo systemctl disable --now asterisk; sudo systemctl enable --now amp-server (and back: $back).")
+    fi
 }
 
 # ----- amp-central (Python) ----------------------------------------------------------
@@ -768,6 +1017,7 @@ parse_args() {
             --domain) OPT_DOMAIN=${2:-}; shift ;;
             --admin) OPT_ADMIN=${2:-}; shift ;;
             --admin-password) OPT_ADMIN_PASSWORD=${2:-}; shift ;;
+            --import-asl) OPT_IMPORT_ASL=1 ;;
             -h|--help) usage; exit 0 ;;
             *) usage; die "Unknown option $1" ;;
         esac
