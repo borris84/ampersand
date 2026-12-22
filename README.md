@@ -54,6 +54,18 @@ curl -fsSL https://borris84.github.io/ampersand/install.sh | sudo bash -s -- --u
 `--help` lists every option (`--version`, `--from` for release files you have already,
 `--no-start`, `--purge`, and the settings for each program).
 
+## The firewall
+
+When amp-server is first installed and firewalld (ex: on ASL3) or ufw is running, the
+installer opens the TCP port of its web page. An upgrade doesn't touch the firewall, and
+`--uninstall` closes the port again if the installer opened it. If you change
+`AMP_SERVER_HTTP_PORT` later, open the new port yourself. Other firewalls (your router's,
+a cloud provider's, your own nftables rules) and the UDP port for calls are up to you.
+
+If the web page has no password, the installer asks before it opens the port. Without
+questions (`--install`), it leaves the port closed: give it `--http-password` to have it
+opened.
+
 ## Switching from AllStarLink (Asterisk) to amp-server
 
 When amp-server is installed on a computer that runs AllStarLink (Asterisk with app_rpt,

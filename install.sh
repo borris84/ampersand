@@ -69,7 +69,9 @@ Settings for --install (otherwise the defaults are used):
   --node N --password P           amp-hub, asl-parrot: the node number and its
                                   AllStarLink password
   --iax-port N                    amp-hub, asl-parrot: the UDP port (default 4569)
-  --http-port N                   amp-server: the web page's port (default 8080)
+  --http-port N                   amp-server: the web page's port (default 8080;
+                                  opened in firewalld or ufw if one is running and
+                                  there is a password)
   --http-password P               amp-server: a password for the web page
   --import-asl                    amp-server: if AllStarLink (Asterisk) is on this
                                   computer, take its node and AMI users and switch
@@ -431,6 +433,11 @@ get_env() {
     [[ -f $1 ]] && sed -n "s/^$2=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$1" | head -1
 }
 
+# has_env FILE NAME: 0 if NAME has a value (any value: get_env can't read one with a quote)
+has_env() {
+    [[ -f $1 ]] && grep -Eq "^$2=(\"[^\"]|[^\"])" "$1"
+}
+
 # A port another Ampersand program here uses already (the IAX ports)
 port_in_use_by() {
     local port=$1 me=$2 f n
@@ -452,6 +459,104 @@ free_iax_port() {
 }
 
 spaced() { echo "$1" | sed 's/./& /g; s/ $//'; }
+
+# ----- The firewall (firewalld or ufw) -----------------------------------------------
+# Only a firewall that is running is touched, and only a rule that was added here is
+# taken out again by --uninstall (it is remembered in FILE: "firewalld PORT ZONE" or
+# "ufw PORT").
+
+# firewall_zone: firewalld's zone for the interface to the network (or the default one)
+firewall_zone() {
+    local dev zone=""
+    dev=$(ip route show default 2> /dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
+    [[ -n $dev ]] && zone=$(firewall-cmd --get-zone-of-interface="$dev" 2> /dev/null)
+    [[ -n $zone ]] || zone=$(firewall-cmd --get-default-zone 2> /dev/null)
+    echo "$zone"
+}
+
+# firewall_agreed NAME PORT PASSWORD HOW: 0 to open the port. Without a password (PASSWORD
+# is empty; anything else means there is one) it asks first (once; unattended: no). HOW is the command to open it later.
+FIREWALL_ANSWER=""
+firewall_agreed() {
+    local name=$1 port=$2 password=$3 how=$4
+    [[ -n $password ]] && return 0
+    if [[ -z $FIREWALL_ANSWER ]]; then
+        say "The web page has no password: with TCP port $port open, anyone who can reach this"
+        say "computer can change the node (on a cloud server, that can be the whole internet)."
+        if ask_yn "Open TCP port $port anyway?" n; then FIREWALL_ANSWER=y; else FIREWALL_ANSWER=n; fi
+    fi
+    [[ $FIREWALL_ANSWER == y ]] && return 0
+    say "Not opened: the web page can't be reached from other computers."
+    SUMMARY+=("$name: TCP port $port is closed in the firewall, because the web page has no password: other computers can't reach it. Set AMP_SERVER_HTTP_PASSWORD in /etc/amp-server.env, then: sudo systemctl restart amp-server; $how")
+    return 1
+}
+
+# firewall_open NAME PORT FILE PASSWORD: lets TCP PORT in
+firewall_open() {
+    local name=$1 port=$2 file=$3 password=$4 zone out how found=0
+    if command -v firewall-cmd > /dev/null && firewall-cmd --state > /dev/null 2>&1; then
+        found=1
+        zone=$(firewall_zone)
+        how="sudo firewall-cmd --permanent --zone=$zone --add-port=$port/tcp && sudo firewall-cmd --reload"
+        if firewall-cmd --zone="$zone" --query-port="$port/tcp" > /dev/null 2>&1 &&
+            firewall-cmd --permanent --zone="$zone" --query-port="$port/tcp" > /dev/null 2>&1; then
+            say "firewalld: TCP port $port is open already (zone $zone)."
+        elif ! firewall_agreed "$name" "$port" "$password" "$how"; then
+            :
+        # (now and after a restart; no --reload, which would drop others' temporary rules)
+        elif firewall-cmd --permanent --zone="$zone" --add-port="$port/tcp" > /dev/null 2>&1 &&
+            firewall-cmd --zone="$zone" --add-port="$port/tcp" > /dev/null 2>&1; then
+            echo "firewalld $port $zone" > "$file"
+            say "firewalld: opened TCP port $port (zone $zone)."
+        else
+            say "firewalld: couldn't open TCP port $port."
+            SUMMARY+=("$name: firewalld is running and TCP port $port couldn't be opened. Open it with: $how")
+        fi
+    fi
+    if command -v ufw > /dev/null && LC_ALL=C ufw status 2> /dev/null | grep -q '^Status: active'; then
+        found=1
+        how="sudo ufw allow $port/tcp"
+        if LC_ALL=C ufw show added 2> /dev/null | grep -Eq "^ufw allow $port(/tcp)?( |$)"; then
+            say "ufw: TCP port $port is open already."
+        elif ! firewall_agreed "$name" "$port" "$password" "$how"; then
+            :
+        elif out=$(LC_ALL=C ufw allow "$port/tcp" 2>&1); then
+            if [[ $out == *"Rule added"* ]]; then
+                echo "ufw $port" >> "$file"
+                say "ufw: opened TCP port $port."
+            else
+                say "ufw: TCP port $port is open already."
+            fi
+        else
+            say "ufw: couldn't open TCP port $port."
+            SUMMARY+=("$name: ufw is running and TCP port $port couldn't be opened. Open it with: $how")
+        fi
+    fi
+    (( found )) || say "No firewalld or ufw running here: nothing to open."
+}
+
+# firewall_close FILE: takes out what firewall_open added
+firewall_close() {
+    local file=$1 kind port zone
+    [[ -f $file ]] || return 0
+    while read -r kind port zone; do
+        case $kind in
+            firewalld)
+                command -v firewall-cmd > /dev/null || continue
+                if firewall-cmd --state > /dev/null 2>&1; then
+                    firewall-cmd --permanent --zone="$zone" --remove-port="$port/tcp" > /dev/null 2>&1
+                    firewall-cmd --zone="$zone" --remove-port="$port/tcp" > /dev/null 2>&1
+                else
+                    firewall-offline-cmd --zone="$zone" --remove-port="$port/tcp" > /dev/null 2>&1
+                fi ;;
+            ufw)
+                command -v ufw > /dev/null || continue
+                ufw delete allow "$port/tcp" > /dev/null 2>&1 ;;
+            *) continue ;;
+        esac && say "$kind: closed TCP port $port." || say "$kind: couldn't close TCP port $port: check its rules."
+    done < "$file"
+    rm -f "$file"
+}
 
 # ----- The C++ programs (Debian 13) --------------------------------------------------
 
@@ -556,7 +661,8 @@ install_node_program() {
 }
 
 install_amp_server() {
-    local env=/etc/amp-server.env fresh=0
+    local env=/etc/amp-server.env fresh=0 new=0
+    [[ -z $(installed_version amp-server) ]] && new=1
     step "amp-server: the programs it needs"
     apt_install $(runtime_packages amp-server)
     step "amp-server: the release"
@@ -594,6 +700,15 @@ install_amp_server() {
     chown root:amp-server "$env"
     chmod 640 "$env"
 
+    # (not on an upgrade: a port that was closed on purpose stays closed)
+    if (( new || fresh )); then
+        step "amp-server: the firewall"
+        local web_port
+        web_port=$(get_env "$env" AMP_SERVER_HTTP_PORT)
+        firewall_open amp-server "${web_port:-8080}" "$SHARE_DIR/amp-server/firewall" \
+            "$(has_env "$env" AMP_SERVER_HTTP_PASSWORD && echo yes)"
+    fi
+
     asl_import "$env"
 
     if [[ $ASL_SWITCH == 0 ]]; then
@@ -614,7 +729,7 @@ install_amp_server() {
     fi
     [[ -f $VERSIONS_DIR/amp-hub || -f $VERSIONS_DIR/asl-parrot ]] &&
         SUMMARY+=("amp-server: amp-hub or asl-parrot is here too: give amp-server another IAX port on its web page (theirs: $(echo $(get_env /etc/amp-hub.env AMP_IAX_PORT) $(get_env /etc/asl-parrot.env AMP_IAX_PORT))).")
-    (( fresh )) && [[ -z $(get_env "$env" AMP_SERVER_HTTP_PASSWORD) ]] &&
+    (( fresh )) && ! has_env "$env" AMP_SERVER_HTTP_PASSWORD &&
         SUMMARY+=("amp-server: its web page has no password: anyone who can reach port ${port:-8080} can change the node. Set AMP_SERVER_HTTP_PASSWORD in $env.")
 }
 
@@ -974,6 +1089,7 @@ uninstall() {
         amp-central) rm -rf -- /opt/amp-central ;;
         *) rm -f "/usr/bin/$name" "/usr/bin/$name-rx" ;;
     esac
+    firewall_close "$SHARE_DIR/$name/firewall"
     rm -rf -- "${SHARE_DIR:?}/$name"
     rm -f "$VERSIONS_DIR/$name"
     case $name in
