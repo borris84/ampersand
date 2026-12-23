@@ -66,6 +66,17 @@ If the web page has no password, the installer asks before it opens the port. Wi
 questions (`--install`), it leaves the port closed: give it `--http-password` to have it
 opened.
 
+## Speech on amp-server
+
+amp-server can speak on its radio (off until it is turned on, on its configuration page). The
+installer adds eSpeak NG for it. DECtalk is one more engine: it has no open licence, so it isn't
+part of a release, but the installer builds it on your computer if you say yes to that question, or 
+later with:
+
+```sh
+curl -fsSL https://borris84.github.io/ampersand/install.sh | sudo bash -s -- --install amp-server --with-dectalk
+```
+
 ## Switching from AllStarLink (Asterisk) to amp-server
 
 When amp-server is installed on a computer that runs AllStarLink (Asterisk with app_rpt,

@@ -48,6 +48,10 @@ OPT_DOMAIN=""
 OPT_ADMIN=""
 OPT_ADMIN_PASSWORD=""
 OPT_IMPORT_ASL=0
+OPT_DECTALK=0
+# DECtalk isn't part of a release: it is built here if it is asked for
+DECTALK_DIR=/usr/local/lib/ampersand-dectalk
+DECTALK_COMMIT=5dc0a13ccf35be6d4e3f9aaff9f1c65c06e7c4f5
 # (for tests: where AllStarLink's settings are)
 ASL_DIR=${AMP_ASL_DIR:-/etc/asterisk}
 
@@ -76,6 +80,8 @@ Settings for --install (otherwise the defaults are used):
   --import-asl                    amp-server: if AllStarLink (Asterisk) is on this
                                   computer, take its node and AMI users and switch
                                   to amp-server (asked about when not unattended)
+  --with-dectalk                  amp-server: build DECtalk too, one more speech engine
+                                  (its source is downloaded; it has no open licence)
   --domain NAME                   amp-central: a name for HTTPS with Caddy
   --admin NAME                    amp-central: the first user (an admin)
   --admin-password P              ... and its password
@@ -563,7 +569,8 @@ firewall_close() {
 runtime_packages() {
     local p=(ca-certificates curl libcurl3t64-gnutls libopus0 libgsm1 libmp3lame0 libshout3)
     case $1 in
-        amp-server) p+=(libasound2t64 libusb-1.0-0 alsa-utils) ;;
+        # (espeak-ng: speech, also for amp-server-tgsb)
+        amp-server) p+=(libasound2t64 libusb-1.0-0 alsa-utils espeak-ng) ;;
     esac
     echo "${p[@]}"
 }
@@ -660,6 +667,38 @@ install_node_program() {
     (( fresh )) && [[ $name == amp-hub ]] && SUMMARY+=("amp-hub: the hub's guide: https://github.com/$OWNER/amp-hub/blob/codec-48k/docs/user.md")
 }
 
+# DECtalk, a speech engine that amp-server can use: downloaded and built on this computer.
+# amp-server works without it, so nothing that goes wrong here stops the installation.
+install_dectalk() {
+    if [[ -x $DECTALK_DIR/say ]]; then
+        say "It is here already ($DECTALK_DIR)."
+        return 0
+    fi
+    apt_install gcc libc6-dev
+    local dir src new
+    # (not in /tmp or /var/tmp: programs can't be run there on some systems)
+    mkdir -p "$(dirname "$DECTALK_DIR")"
+    dir=$(mktemp -d "$DECTALK_DIR.XXXXXX") || return 1
+    src=$dir/DECtalkMini-$DECTALK_COMMIT new=$dir/new
+    say "Building it takes a few minutes on a small computer."
+    if curl -fsSL "https://github.com/dectalk/DECtalkMini/archive/$DECTALK_COMMIT.tar.gz" -o "$dir/src.tar.gz" &&
+        tar -xzf "$dir/src.tar.gz" -C "$dir" && mkdir -p "$new" &&
+        (cd "$src" && gcc -O2 -w -std=gnu11 -Iinclude -DDT_EXTERN= -D_REENTRANT -DNOMME -DLTSSIM -DTTSSIM \
+            -DANSI -DBLD_DECTALK_DLL -DENGLISH -DENGLISH_US -DACCESS32 -DTYPING_MODE -DACNA \
+            -DDISABLE_AUDIO -DSINGLE_THREADED -o "$new/say" main.c src/*.c -lm) &&
+        cp -R "$src/dic" "$src/DECtalk.conf" "$new/" && 
+        [[ $(cd "$new" && echo "Hello." | ./say -p 2> /dev/null | wc -c) -gt 5000 ]]; then
+        rm -rf -- "${DECTALK_DIR:?}"
+        mv "$new" "$DECTALK_DIR"
+        chmod -R a+rX "$DECTALK_DIR"
+        say "Installed in $DECTALK_DIR. Choose it on amp-server's configuration page, under Speech."
+    else
+        say "DECtalk couldn't be built. amp-server has its other speech engines."
+        SUMMARY+=("amp-server: DECtalk couldn't be built. To try again: --install amp-server --with-dectalk")
+    fi
+    rm -rf -- "${dir:?}"
+}
+
 install_amp_server() {
     local env=/etc/amp-server.env fresh=0 new=0
     [[ -z $(installed_version amp-server) ]] && new=1
@@ -707,6 +746,12 @@ install_amp_server() {
         web_port=$(get_env "$env" AMP_SERVER_HTTP_PORT)
         firewall_open amp-server "${web_port:-8080}" "$SHARE_DIR/amp-server/firewall" \
             "$(has_env "$env" AMP_SERVER_HTTP_PASSWORD && echo yes)"
+    fi
+
+    if (( OPT_DECTALK )) || { (( new )) && [[ ! -x $DECTALK_DIR/say ]] && 
+        ask_yn "Build DECtalk too? It is one more speech engine for the radio's announcements. It has no open licence, so it isn't part of amp-server." n; }; then
+        step "amp-server: DECtalk"
+        install_dectalk
     fi
 
     asl_import "$env"
@@ -1093,7 +1138,10 @@ uninstall() {
     rm -rf -- "${SHARE_DIR:?}/$name"
     rm -f "$VERSIONS_DIR/$name"
     case $name in
-        amp-server) rm -f /etc/udev/rules.d/99-cm108-ampersand.rules /etc/udev/hwdb.d/50-cm108-ampersand.hwdb ;;
+        amp-server) 
+            rm -f /etc/udev/rules.d/99-cm108-ampersand.rules /etc/udev/hwdb.d/50-cm108-ampersand.hwdb \
+                /usr/bin/amp-server-tgsb
+            rm -rf -- "${DECTALK_DIR:?}" ;;
     esac
     # Piper is shared by the hub and the parrot
     if [[ ! -f $VERSIONS_DIR/amp-hub && ! -f $VERSIONS_DIR/asl-parrot ]]; then
@@ -1134,6 +1182,7 @@ parse_args() {
             --admin) OPT_ADMIN=${2:-}; shift ;;
             --admin-password) OPT_ADMIN_PASSWORD=${2:-}; shift ;;
             --import-asl) OPT_IMPORT_ASL=1 ;;
+            --with-dectalk) OPT_DECTALK=1 ;;
             -h|--help) usage; exit 0 ;;
             *) usage; die "Unknown option $1" ;;
         esac
