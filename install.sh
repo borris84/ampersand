@@ -464,6 +464,30 @@ free_iax_port() {
     echo "$p"
 }
 
+# tcp_port_taken PORT: 0 if a program here listens on it, on any address
+tcp_port_taken() {
+    local hex
+    hex=$(printf '%04X' "$1")
+    cat /proc/net/tcp /proc/net/tcp6 2> /dev/null |
+        awk -v p=":$hex" '$4 == "0A" && substr($2, length($2) - 4) == p { f = 1 } END { exit !f }'
+}
+
+# free_web_port ME: 8080, or the first free one from 8090 if another program has it (UniFi,
+# for one) or it is the port of the other Ampersand web page, running or not
+free_web_port() {
+    local p other=""
+    if [[ $1 == amp-central ]]; then
+        [[ -f /etc/amp-server.env || -f /usr/bin/amp-server ]] && other=$(get_env /etc/amp-server.env AMP_SERVER_HTTP_PORT)
+        [[ -z $other && -f /usr/bin/amp-server ]] && other=8080
+    else
+        other=$(sed -n 's/^listen = ".*:\([0-9]*\)"/\1/p' /etc/amp-central.toml 2> /dev/null | head -1)
+    fi
+    for p in 8080 $(seq 8090 8190); do
+        [[ $p == "$other" ]] || tcp_port_taken "$p" || { echo "$p"; return; }
+    done
+    echo 8080
+}
+
 spaced() { echo "$1" | sed 's/./& /g; s/ $//'; }
 
 # ----- The firewall (firewalld or ufw) -----------------------------------------------
@@ -725,7 +749,7 @@ install_amp_server() {
         fresh=1
         local port password
         if [[ -n $OPT_HTTP_PORT ]]; then port=$OPT_HTTP_PORT; else
-            ask port "The port of its web page" 8080 is_port; fi
+            ask port "The port of its web page" "$(free_web_port amp-server)" is_port; fi
         if [[ -n $OPT_HTTP_PASSWORD ]]; then password=$OPT_HTTP_PASSWORD; else
             ask_secret password "A password for the web page (user name \"user\"; Enter for none)"; fi
         {
@@ -1047,11 +1071,11 @@ install_amp_central() {
     if [[ ! -f $cfg ]]; then
         fresh=1
         cp "$dir/etc/amp-central.toml.example" "$cfg"
-        # (amp-server's web page is on 8080 by default)
-        local port=8080
-        [[ -f /etc/amp-server.env || -f /usr/bin/amp-server ]] && port=8090
+        local port
+        port=$(free_web_port amp-central)
         sed -i "s/^listen = \"127.0.0.1:8080\"/listen = \"127.0.0.1:$port\"/" "$cfg"
         say "It listens on 127.0.0.1:$port."
+        [[ $port == 8080 ]] || say "(Port 8080 is used by another program here.)"
     else
         say "Kept as it is."
     fi
@@ -1059,6 +1083,12 @@ install_amp_central() {
     chmod 640 "$cfg"
     local listen
     listen=$(sed -n 's/^listen = "\(.*\)"/\1/p' "$cfg" | head -1)
+    # (amp-central is stopped now: whoever has its port is another program)
+    if (( ! fresh && HAVE_SYSTEMD )) && [[ $listen =~ :([0-9]+)$ ]] && tcp_port_taken "${BASH_REMATCH[1]}"; then
+        say "Another program here uses port ${BASH_REMATCH[1]}, so amp-central can't start. Port $(free_web_port amp-central) is free:"
+        say "put it in the listen line of $cfg and in your web server (Caddy: reverse_proxy in"
+        say "/etc/caddy/Caddyfile), then: systemctl restart amp-central; systemctl reload caddy"
+    fi
 
     step "amp-central: starting it"
     start_service amp-central
