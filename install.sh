@@ -1170,7 +1170,7 @@ uninstall() {
     case $name in
         amp-server) 
             rm -f /etc/udev/rules.d/99-cm108-ampersand.rules /etc/udev/hwdb.d/50-cm108-ampersand.hwdb \
-                /usr/bin/amp-server-tgsb
+                /usr/bin/amp-server-tgsb /usr/bin/amp-server-kanti
             rm -rf -- "${DECTALK_DIR:?}" ;;
     esac
     # Piper is shared by the hub and the parrot
